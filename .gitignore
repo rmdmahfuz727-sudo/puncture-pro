@@ -1,0 +1,41 @@
+# Gradle / Android
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+android/captures/
+android/**/release/
+*.apk
+*.aab
+*.jks
+*.keystore
+android/app/debug/
+android/app/profile/
+
+# Supabase test harness
+supabase/tests/node_modules/
+supabase/tests/.pglite/
+supabase/tests/*.log
+.env
+.env.*
+!.env.example
+
+# Web
+web/node_modules/
+web/dist/
+web/.vite/
+web/coverage/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.idea/
+.vscode/
+
+# Local scratch
+tmp/
+*.log
