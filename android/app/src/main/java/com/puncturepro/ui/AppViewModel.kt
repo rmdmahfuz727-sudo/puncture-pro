@@ -90,17 +90,29 @@ class AppViewModel @Inject constructor(
     }
 
     // --------------------------------------------------------------- session
-    fun signIn(email: String, password: String) = launchResult(
+    fun signInWithGoogle(activityContext: android.content.Context, forceAccountSelection: Boolean = false) = launchResult(
         success = "Welcome back!",
-    ) { auth.signIn(email, password) }
+    ) { auth.signInWithGoogle(activityContext, forceAccountSelection) }
 
-    fun signUp(email: String, password: String) = launchResult(
-        success = "Account created.",
-    ) { auth.signUp(email, password) }
+    fun switchGoogleAccount(activityContext: android.content.Context) = launchResult(
+        success = "Account switched.",
+    ) { auth.switchGoogleAccount(activityContext) }
+
+    fun claimInvitation(invitationId: String, fullName: String) = launchResult(
+        success = "You're in. Welcome to the shop.",
+    ) { auth.claimInvitation(invitationId, fullName) }
+
+    fun createMyShop(shopName: String, ownerName: String, phone: String?, address: String?) = launchResult(
+        success = "Shop created!",
+    ) { auth.bootstrapBusiness(shopName, ownerName, phone = phone, address = address) }
 
     fun bootstrapBusiness(name: String, ownerName: String, currency: String, timezone: String) = launchResult(
         success = "Shop created!",
     ) { auth.bootstrapBusiness(name, ownerName, currency, timezone) }
+
+    // Legacy password login retained internally; ordinary UI uses Google.
+    fun signIn(email: String, password: String) = launchResult(success = "Welcome back!") { auth.signIn(email, password) }
+    fun signUp(email: String, password: String) = launchResult(success = "Account created.") { auth.signUp(email, password) }
 
     fun signOut() = launchResult(success = null) { auth.signOut() }
 
@@ -234,6 +246,18 @@ class AppViewModel @Inject constructor(
     // --------------------------------------------------------------- team
     fun team(businessId: String): Flow<List<ProfileEntity>> = db.profileDao().observeTeam(businessId)
 
+    suspend fun listEmployeeInvitations(): List<com.puncturepro.data.repository.EmployeeInvitation> = catalog.listEmployeeInvitations()
+
+    fun createEmployeeInvitation(
+        email: String, fullName: String, phone: String?, jobTitle: String?, permissions: EmployeePermissions, onCreated: (String) -> Unit = {},
+    ) = launchResult(success = "Invitation created. Share the code with your employee.") {
+        val id = catalog.createEmployeeInvitation(email, fullName, phone, jobTitle, permissions); onCreated(id)
+    }
+
+    fun revokeEmployeeInvitation(invitationId: String, onRevoked: () -> Unit = {}) =
+        launchResult(success = "Invitation revoked.") { catalog.revokeEmployeeInvitation(invitationId); onRevoked() }
+
+    // Legacy password employee creation retained server-side for backwards compatibility; ordinary UI uses invitations.
     fun createEmployee(
         email: String, password: String, fullName: String, phone: String?, jobTitle: String?, permissions: EmployeePermissions,
     ) = launchResult(success = "Employee created.") { catalog.createEmployee(email, password, fullName, phone, jobTitle, permissions) }
@@ -264,6 +288,8 @@ class AppViewModel @Inject constructor(
             try {
                 action()
                 if (success != null) _events.emit(UiMessage(success))
+            } catch (e: com.puncturepro.data.auth.GoogleAuthManager.GoogleAuthException.Cancelled) {
+                _events.emit(UiMessage("Google sign-in cancelled."))
             } catch (e: Exception) {
                 if (!successOnFailureSilent) _events.emit(UiMessage(e.message ?: "Something went wrong.", isError = true))
                 else _events.emit(UiMessage("Check sync status.", isError = true))

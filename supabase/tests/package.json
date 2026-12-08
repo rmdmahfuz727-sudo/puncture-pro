@@ -5,7 +5,7 @@
   "description": "Runs the Supabase migrations against PGlite and asserts accounting/RLS rules.",
   "scripts": {
     "migrate": "node migrate.cjs",
-    "test": "node accounting.test.cjs"
+    "test": "node accounting.test.cjs && node invitations.test.cjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.2"

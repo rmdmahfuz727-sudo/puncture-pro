@@ -37,9 +37,15 @@
 - `migrations/0004_triggers.sql` — audit on catalog/financial/void changes,
   notifications (sale/payment/expense/low-stock with dedupe), realtime
   publication for the app tables, financial delete block.
-- `functions/admin-create-employee` — Edge Function, **service-role key lives
-  only here**; verifies the caller is an active owner; creates the auth user +
-  employee profile; rolls back on failure.
+- `migrations/0005_google_auth_invitations.sql` — verified Google auth
+  integration + `employee_invitations`; `create_employee_invitation`,
+  `list_employee_invitations`, `revoke_employee_invitation`, `claim_invitation`;
+  `bootstrap_business` returns an existing shop instead of duplicating and blocks
+  invited employees from creating a separate shop.
+- `functions/admin-create-employee` — legacy/secure admin Edge Function;
+  **service-role key lives only here if deployed**; verifies active owner;
+  creates auth user + employee; rolls back on failure. Ordinary onboarding uses
+  invitations instead of shared passwords.
 - `tests/` — runs the real migrations on PGlite (real PostgreSQL) and checks
   accounting invariants, permission enforcement, idempotency, void semantics,
   capitalized vs operating expenses, weighted-average cost, tenant isolation.

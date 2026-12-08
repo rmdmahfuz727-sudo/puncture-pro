@@ -38,14 +38,15 @@ cd android
 ./gradlew :app:assembleShopRelease :app:assembleOwnerRelease \
           :app:bundleShopRelease :app:bundleOwnerRelease \
   -PSUPABASE_URL="https://<ref>.supabase.co" \
-  -PSUPABASE_ANON_KEY="<anon-key>"
+  -PSUPABASE_ANON_KEY="<anon-key>" \
+  -PGOOGLE_WEB_CLIENT_ID="<web-oauth-client-id>.apps.googleusercontent.com"
 ```
 
 Only the **anon** key is embedded. Never the service-role key.
 
 CI (`.github/workflows/android.yml`) builds all four combinations per flavor and
-uploads artifacts; add `SUPABASE_URL` / `SUPABASE_ANON_KEY` repo secrets for
-wired builds.
+uploads artifacts; add `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `GOOGLE_WEB_CLIENT_ID` repo
+secrets for wired builds.
 
 ## Play Store checklist
 
@@ -60,8 +61,12 @@ wired builds.
 - Screenshots 1080×2400; feature graphic; adaptive icon; `proguard-rules` kept.
 - Web dashboard deployed (Vercel/Netlify/Cloudflare Pages/GitHub Pages) with
   `VITE_SUPABASE_URL` + `VITE_SUPABASE_ANON_KEY`.
-- Supabase: apply migrations in order; deploy `admin-create-employee`; set
-  `SUPABASE_SERVICE_ROLE_KEY` as a **function secret**; enable email auth;
-  configure SMTP; set RLS verification; run `supabase/tests`.
+- Supabase: apply migrations in order incl. `0005`; enable **Google** provider;
+  configure Web + Android OAuth clients, Supabase callback, Android package + SHA;
+  set `GOOGLE_WEB_CLIENT_ID`; leave Google **client secret** + Supabase
+  service-role key server-side only. Ordinary employee onboarding uses secure
+  Google invitations. Optional legacy `admin-create-employee` requires function
+  secret `SUPABASE_SERVICE_ROLE_KEY`, not an Android key. Run `supabase/tests`.
 - Backups: Supabase automated backups on; periodic `backup` screen snapshot;
-  restore verified with `restoreFromCloud`.
+  restore verified with `restoreFromCloud`. Real Google + multi-device testing on
+  signed debug/release packages on physical Android phones before store upload.

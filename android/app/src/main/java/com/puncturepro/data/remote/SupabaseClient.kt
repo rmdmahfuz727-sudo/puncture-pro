@@ -93,6 +93,30 @@ class SupabaseClient @Inject constructor(
         return session
     }
 
+    /** Sign in with a verified Google ID token (Credential Manager). */
+    suspend fun signInWithGoogleIdToken(idToken: String, nonce: String? = null): SessionData {
+        requireConfigured()
+        val body = buildJsonObject {
+            put("provider", "google")
+            put("id_token", idToken)
+            if (!nonce.isNullOrBlank()) put("nonce", nonce)
+        }.toString()
+        val response = try {
+            http.post("${config.host}/auth/v1/token?grant_type=id_token") {
+                header("apikey", config.anonKey)
+                contentType(ContentType.Application.Json)
+                setBody(body)
+            }
+        } catch (e: IOException) {
+            throw NetworkException("Cannot reach Google authentication. Check your connection.", e)
+        }
+        val text = response.bodyAsText()
+        if (!response.status.succeeded()) throw parseAuthError(response.status, text)
+        val session = parseSession(text)
+        store.save(session)
+        return session
+    }
+
     suspend fun signUp(email: String, password: String): SignUpOutcome {
         requireConfigured()
         val body = buildJsonObject {
@@ -238,12 +262,21 @@ class SupabaseClient @Inject constructor(
         val user = root["user"]?.jsonObject
         val userId = user?.get("id")?.jsonPrimitive?.contentOrNull ?: fallbackUser ?: ""
         val email = user?.get("email")?.jsonPrimitive?.contentOrNull ?: fallbackEmail
+        val metadata = user?.get("user_metadata")?.jsonObject
+        val displayName = metadata?.get("full_name")?.jsonPrimitive?.contentOrNull
+            ?: metadata?.get("name")?.jsonPrimitive?.contentOrNull
+            ?: ""
+        val avatarUrl = metadata?.get("avatar_url")?.jsonPrimitive?.contentOrNull
+            ?: metadata?.get("picture")?.jsonPrimitive?.contentOrNull
+            ?: ""
         return SessionData(
             accessToken = access,
             refreshToken = refresh,
             expiresAt = System.currentTimeMillis() + expiresIn * 1000,
             userId = userId,
             email = email,
+            displayName = displayName,
+            avatarUrl = avatarUrl,
         )
     }
 

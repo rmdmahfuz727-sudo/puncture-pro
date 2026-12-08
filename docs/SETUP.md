@@ -43,14 +43,15 @@ user.
 
 ### Creating employees
 
-Employees are created by the owner from *More → Employees*. The app calls the
-`admin-create-employee` Edge Function (server-side, service role) so the owner
-never handles another person's password. Deploy it with:
+Employees are created by the owner from *More → Employees*. The owner sends a
+secure, expiring invitation to the employee's own Google account and grants
+permissions. The employee signs in with Google and chooses **Accept invitation**
+with the code; they join the existing shop rather than creating a new one.
+No shared or temporary passwords are used.
 
-```bash
-supabase functions deploy admin-create-employee
-supabase secrets set SUPABASE_SERVICE_ROLE_KEY=<service-role-key>
-```
+The secure `admin-create-employee` Edge Function is retained for legacy/admin
+integrations, but it is **not** the ordinary employee onboarding flow. If you
+deploy it separately, keep `SUPABASE_SERVICE_ROLE_KEY` in Supabase secrets only.
 
 ## 2. Android
 
@@ -73,11 +74,16 @@ Credentials are compile-time fields, injected without committing secrets:
 ```bash
 ./gradlew :app:assembleShopRelease \
   -PSUPABASE_URL="https://<ref>.supabase.co" \
-  -PSUPABASE_ANON_KEY="<anon-key>"
+  -PSUPABASE_ANON_KEY="<anon-key>" \
+  -PGOOGLE_WEB_CLIENT_ID="<web-oauth-client-id>.apps.googleusercontent.com"
 ```
 
-or export `SUPABASE_URL` / `SUPABASE_ANON_KEY`. If they are blank, the app shows a
-setup screen and stays offline — it never fakes a cloud connection.
+or export `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `GOOGLE_WEB_CLIENT_ID`. If they
+are blank, the app shows a polished **Connection error** with retry (a separate
+developer checklist in debug builds). Production users are never shown backend
+setup instructions, keys or terminal commands; it never fakes a cloud connection.
+An already-authenticated cached shop may remain available offline, but new Google
+login and cloud sync require a configured deployment.
 
 ### Release signing
 
@@ -124,5 +130,5 @@ your project; without them the builds are offline-mode artifacts.
 | --- | --- |
 | `Unsupported metadata version` from Hilt | keep `ksp("org.jetbrains.kotlin:kotlin-metadata-jvm:2.4.10")` in `app/build.gradle.kts` |
 | `minCompileSdk 37` failure | compileSdk must stay 37; the glass libraries require it |
-| App says "Not configured" | rebuild with `-PSUPABASE_URL` and `-PSUPABASE_ANON_KEY` |
+| App says "Connection error" / developer configuration | rebuild with `-PSUPABASE_URL`, `-PSUPABASE_ANON_KEY`, `-PGOOGLE_WEB_CLIENT_ID`; verify Google + Supabase setup in `docs/GOOGLE_AUTH_SETUP.md` |
 | Employee cannot sign in to owner app | by design — use the shop app for employee accounts |

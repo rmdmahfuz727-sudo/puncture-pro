@@ -13,10 +13,24 @@ import com.puncturepro.data.local.SyncState
 import com.puncturepro.data.remote.SupabaseClient
 import com.puncturepro.data.sync.SyncManager
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import javax.inject.Inject
 import javax.inject.Singleton
+
+data class EmployeeInvitation(
+    val id: String,
+    val email: String,
+    val fullName: String?,
+    val jobTitle: String?,
+    val status: String,
+    val createdAt: String?,
+    val expiresAt: String?,
+)
 
 data class EmployeePermissions(
     val viewReports: Boolean? = null,
@@ -224,6 +238,67 @@ class CatalogRepository @Inject constructor(
         val message = result.toString()
         sync.requestImmediate()
         return message
+    }
+
+    suspend fun createEmployeeInvitation(
+        email: String,
+        fullName: String,
+        phone: String?,
+        jobTitle: String?,
+        permissions: EmployeePermissions,
+    ): String {
+        requireOwner()
+        val trimmedEmail = email.trim().lowercase()
+        if (trimmedEmail.isBlank() || !trimmedEmail.contains('@')) throw DomainException("Enter a valid Google account email.")
+        if (fullName.isBlank()) throw DomainException("Employee name is required.")
+        val params = buildJsonObject {
+            put("p_id", Ids.new())
+            put("p_email", trimmedEmail)
+            put("p_full_name", fullName.trim())
+            put("p_phone", phone?.trim()?.ifBlank { null })
+            put("p_job_title", jobTitle?.trim()?.ifBlank { null })
+            permissions.viewReports?.let { put("p_can_view_reports", it) }
+            permissions.viewAllSales?.let { put("p_can_view_all_sales", it) }
+            permissions.voidPayment?.let { put("p_can_void_payment", it) }
+            permissions.recordExpense?.let { put("p_can_record_expense", it) }
+            permissions.manageInventory?.let { put("p_can_manage_inventory", it) }
+            permissions.manageCustomers?.let { put("p_can_manage_customers", it) }
+            permissions.applyDiscount?.let { put("p_can_apply_discount", it) }
+            permissions.maxDiscountPercent?.let { put("p_max_discount_percent", it) }
+            permissions.viewCosts?.let { put("p_can_view_costs", it) }
+        }
+        val result = api.rpc("create_employee_invitation", params)
+            ?: throw DomainException("The server did not create an invitation.")
+        val id = result.let { runCatching { it.jsonObject["id"]?.jsonPrimitive?.contentOrNull }.getOrNull() }
+            ?: throw DomainException("Invitation created, but no invitation code was returned.")
+        sync.requestImmediate()
+        return id
+    }
+
+    suspend fun listEmployeeInvitations(): List<EmployeeInvitation> {
+        requireOwner()
+        val result = api.rpc("list_employee_invitations") ?: return emptyList()
+        return result.jsonArray.mapNotNull { element ->
+            runCatching {
+                val obj = element.jsonObject
+                fun string(name: String): String? = obj[name]?.jsonPrimitive?.contentOrNull
+                EmployeeInvitation(
+                    id = string("id") ?: return@mapNotNull null,
+                    email = string("email") ?: "",
+                    fullName = string("full_name"),
+                    jobTitle = string("job_title"),
+                    status = string("status") ?: "pending",
+                    createdAt = string("created_at"),
+                    expiresAt = string("expires_at"),
+                )
+            }.getOrNull()
+        }
+    }
+
+    suspend fun revokeEmployeeInvitation(invitationId: String) {
+        requireOwner()
+        api.rpc("revoke_employee_invitation", buildJsonObject { put("p_invitation_id", invitationId) })
+        sync.requestImmediate()
     }
 
     suspend fun updateEmployee(profileId: String, permissions: EmployeePermissions) {

@@ -27,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +35,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -103,6 +106,11 @@ fun EmployeesScreen(vm: AppViewModel, business: BusinessEntity, profile: Profile
     val teamFlow = remember(business.id) { vm.team(business.id) }
     val team by teamFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     var showCreate by rememberSaveable { mutableStateOf(false) }
+    var reloadTick by rememberSaveable { mutableStateOf(0) }
+    var createdInvitationCode by rememberSaveable { mutableStateOf<String?>(null) }
+    var invitations by remember { mutableStateOf<List<com.puncturepro.data.repository.EmployeeInvitation>>(emptyList()) }
+    val clipboard = LocalClipboardManager.current
+    LaunchedEffect(reloadTick) { runCatching { invitations = vm.listEmployeeInvitations() } }
 
     if (profile.role != Roles.OWNER) {
         EmptyState("Only the owner can manage employees.")
@@ -128,9 +136,40 @@ fun EmployeesScreen(vm: AppViewModel, business: BusinessEntity, profile: Profile
             }
         }
 
-        if (showCreate) item { CreateEmployeeCard(vm, onDone = { showCreate = false }) }
+        createdInvitationCode?.let { code ->
+            item {
+                GlassCard(Modifier.fillMaxWidth(), accented = true, padding = 14.dp) {
+                    Text("Invitation created", style = MaterialTheme.typography.titleMedium, color = Brand.text)
+                    Text("Share this secure code with your employee. It expires in 14 days and can only be claimed by the Google account invited.", style = MaterialTheme.typography.bodySmall, color = Brand.muted)
+                    Spacer(Modifier.height(8.dp))
+                    Text(code, style = MaterialTheme.typography.titleSmall, color = Brand.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { clipboard.setText(AnnotatedString(code)) }, modifier = Modifier.weight(1f)) { Text("Copy code") }
+                        OutlinedButton(onClick = { createdInvitationCode = null }, modifier = Modifier.weight(1f)) { Text("Done") }
+                    }
+                }
+            }
+        }
 
-        if (employees.isEmpty()) item { EmptyState("No employees yet. Add your first team member.", Icons.Filled.People, "Add employee") { showCreate = true } }
+        if (showCreate) item { CreateInvitationCard(vm, onDone = { id -> createdInvitationCode = id; showCreate = false; reloadTick++ }) }
+
+        if (invitations.any { it.status == "pending" }) {
+            item { SectionHeader("Pending invitations") }
+            invitations.filter { it.status == "pending" }.forEach { invitation ->
+                item(key = invitation.id) {
+                    GlassCard(Modifier.fillMaxWidth(), padding = 12.dp) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) { Text(invitation.email, style = MaterialTheme.typography.titleSmall, color = Brand.text, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(listOfNotNull(invitation.fullName, invitation.jobTitle).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = Brand.muted) }
+                            OutlinedButton(onClick = { vm.revokeEmployeeInvitation(invitation.id, onRevoked = { reloadTick++ }) }) { Text("Revoke") }
+                        }
+                        invitation.expiresAt?.let { Text("Expires $it", style = MaterialTheme.typography.labelSmall, color = Brand.muted) }
+                    }
+                }
+            }
+        }
+
+        if (employees.isEmpty()) item { EmptyState("No employees yet. Add your first team member.", Icons.Filled.People, "Invite employee") { showCreate = true } }
         else items(employees, key = { it.id }) { employee -> EmployeeCard(vm, employee) }
     }
 }
@@ -189,9 +228,8 @@ private fun EmployeeCard(vm: AppViewModel, employee: ProfileEntity) {
 }
 
 @Composable
-private fun CreateEmployeeCard(vm: AppViewModel, onDone: () -> Unit) {
+private fun CreateInvitationCard(vm: AppViewModel, onDone: (String) -> Unit) {
     var email by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
     var phone by rememberSaveable { mutableStateOf("") }
     var jobTitle by rememberSaveable { mutableStateOf("") }
@@ -199,13 +237,11 @@ private fun CreateEmployeeCard(vm: AppViewModel, onDone: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
 
     GlassCard(Modifier.fillMaxWidth(), accented = true, padding = 14.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically) { androidx.compose.material3.Icon(Icons.Filled.Shield, null, tint = Brand.accent); Spacer(Modifier.width(8.dp)); Text("Add employee", style = MaterialTheme.typography.titleMedium, color = Brand.text) }
+        Row(verticalAlignment = Alignment.CenterVertically) { androidx.compose.material3.Icon(Icons.Filled.Shield, null, tint = Brand.accent); Spacer(Modifier.width(8.dp)); Text("Invite employee", style = MaterialTheme.typography.titleMedium, color = Brand.text) }
         Spacer(Modifier.height(10.dp))
         GlassField(name, { name = it }, "Full name", modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(8.dp))
-        GlassField(email, { email = it }, "Email", modifier = Modifier.fillMaxWidth(), keyboardType = androidx.compose.ui.text.input.KeyboardType.Email)
-        Spacer(Modifier.height(8.dp))
-        GlassField(password, { password = it }, "Temporary password (8+ chars)", modifier = Modifier.fillMaxWidth(), password = true)
+        GlassField(email, { email = it }, "Employee Google account email", modifier = Modifier.fillMaxWidth(), keyboardType = androidx.compose.ui.text.input.KeyboardType.Email)
         Spacer(Modifier.height(8.dp))
         GlassField(phone, { phone = it }, "Phone (optional)", modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(8.dp))
@@ -230,29 +266,23 @@ private fun CreateEmployeeCard(vm: AppViewModel, onDone: () -> Unit) {
             }
         }
         Spacer(Modifier.height(8.dp))
-        Text(
-            "Accounts are created by the secure server-side `admin-create-employee` function; passwords are never stored by this app.",
-            style = MaterialTheme.typography.labelSmall,
-            color = Brand.muted,
-        )
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { Text("Max discount %", style = MaterialTheme.typography.bodySmall, color = Brand.text); Text("0–100", style = MaterialTheme.typography.labelSmall, color = Brand.muted) }
+            Box(Modifier.width(64.dp)) { GlassField((perms.maxDiscountPercent ?: 0).toString(), { value -> perms = perms.copy(maxDiscountPercent = value.filter { it.isDigit() }.take(3).toIntOrNull()?.coerceIn(0, 100) ?: 0) }, "", modifier = Modifier.fillMaxWidth()) }
+        }
         error?.let { Spacer(Modifier.height(6.dp)); Text(it, color = Brand.danger, style = MaterialTheme.typography.bodySmall) }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onDone, modifier = Modifier.weight(1f)) { Text("Cancel") }
             Button(
                 onClick = {
                     when {
                         name.isBlank() -> error = "Name is required."
-                        !email.contains('@') -> error = "Enter a valid email."
-                        password.length < 8 -> error = "Password needs 8+ characters."
-                        else -> {
-                            vm.createEmployee(email, password, name, phone.ifBlank { null }, jobTitle.ifBlank { null }, perms)
-                            onDone()
-                        }
+                        !email.contains('@') -> error = "Enter a valid Google account email."
+                        else -> { vm.createEmployeeInvitation(email, name, phone.ifBlank { null }, jobTitle.ifBlank { null }, perms, onCreated = onDone) }
                     }
                 },
-                modifier = Modifier.weight(1f),
-            ) { Text("Create") }
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Send invitation") }
         }
     }
 }

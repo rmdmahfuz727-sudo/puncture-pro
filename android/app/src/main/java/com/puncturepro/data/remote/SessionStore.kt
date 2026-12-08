@@ -17,6 +17,8 @@ data class SessionData(
     val expiresAt: Long,
     val userId: String,
     val email: String = "",
+    val displayName: String = "",
+    val avatarUrl: String = "",
 ) {
     fun isFresh(now: Long = System.currentTimeMillis()): Boolean = expiresAt - now > 60_000
 }

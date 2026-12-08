@@ -69,7 +69,8 @@ import com.puncturepro.ui.screens.EmployeesScreen
 import com.puncturepro.ui.screens.ExpensesScreen
 import com.puncturepro.ui.screens.GradientBackground
 import com.puncturepro.ui.screens.InventoryScreen
-import com.puncturepro.ui.screens.LoginScreen
+import com.puncturepro.ui.screens.GoogleLoginScreen
+import com.puncturepro.ui.screens.ConnectionErrorScreen
 import com.puncturepro.ui.screens.MoreScreen
 import com.puncturepro.ui.screens.NotificationsScreen
 import com.puncturepro.ui.screens.ProductEditorScreen
@@ -84,7 +85,7 @@ import com.puncturepro.ui.theme.Brand
 import com.puncturepro.ui.theme.PunctureTheme
 
 @Composable
-fun AppRoot() {
+fun AppRoot(invitationCode: String? = null) {
     PunctureTheme {
         val vm: AppViewModel = hiltViewModel()
         val snackbar = remember { SnackbarHostState() }
@@ -97,8 +98,19 @@ fun AppRoot() {
         Box(Modifier.fillMaxSize()) {
             when (val state = authState) {
                 is AuthState.Loading -> SplashScreen()
-                is AuthState.SignedOut -> GradientBackground { LoginScreen(vm, state.message, state.serverConfigured) }
-                is AuthState.NeedsBusiness -> BootstrapScreen(vm, email = state.email)
+                is AuthState.SignedOut -> {
+                    if (!state.serverConfigured) {
+                        val hints = listOfNotNull(
+                            if (com.puncturepro.BuildConfig.SUPABASE_URL.isBlank()) "SUPABASE_URL" else null,
+                            if (com.puncturepro.BuildConfig.SUPABASE_ANON_KEY.isBlank()) "SUPABASE_ANON_KEY" else null,
+                            if (com.puncturepro.BuildConfig.GOOGLE_WEB_CLIENT_ID.isBlank()) "GOOGLE_WEB_CLIENT_ID" else null,
+                            "Enable Google in Supabase authentication",
+                            "Add matching Google OAuth clients + Android certificate",
+                        )
+                        ConnectionErrorScreen(message = state.message, developerHints = hints, onRetry = { vm.launchResult(success = null) { vm.auth.initialize() } })
+                    } else GoogleLoginScreen(vm, state.message)
+                }
+                is AuthState.NeedsBusiness -> BootstrapScreen(vm, email = state.email, fullName = state.fullName, initialInvitationCode = invitationCode)
                 is AuthState.Ready -> ReadyShell(vm, state.profile, snackbar)
             }
             SnackbarHost(

@@ -33,10 +33,19 @@ checked by `guard_business_id`; cross-tenant ids fail even if an id is known.
 
 ## Employee creation
 
-Employees are created only by an active owner, through `admin-create-employee`
-(Edge Function, service role server-side) or `admin_update_employee`. You cannot
-create or promote an `owner`, insert profiles for other tenants, or set your own
-permissions. Disabling an employee sets `active = false`; history stays.
+Employees are created only by an active owner. The ordinary onboarding flow is
+a secure `employee_invitations` record + permissions; the invited employee signs
+in with their own verified Google account and calls `claim_invitation`. Server
+checks invitation id, pending/unexpired status, matching verified email, tenant,
+and hard-codes `role=employee`. Pending invitations can be revoked; accepted
+employees can be disabled or permission-adjusted. A legacy secure
+`admin-create-employee` Edge Function remains for separate admin integrations;
+it is not shown in ordinary employee onboarding.
+
+You cannot create or promote an `owner`, insert profiles for other tenants,
+accept an invitation for another email, reuse/re-claim an invitation, set your own
+permissions, or have an invited employee accidentally `bootstrap_business`.
+Disabling an employee sets `active = false`; history stays.
 
 ## What employees can never do
 

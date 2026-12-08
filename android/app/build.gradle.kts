@@ -14,6 +14,10 @@ val supabaseAnonKey: String =
     (project.findProperty("SUPABASE_ANON_KEY") as String?)
         ?: System.getenv("SUPABASE_ANON_KEY")
         ?: ""
+val googleWebClientId: String =
+    (project.findProperty("GOOGLE_WEB_CLIENT_ID") as String?)
+        ?: System.getenv("GOOGLE_WEB_CLIENT_ID")
+        ?: ""
 fun esc(value: String) = value.replace("\\", "\\\\").replace("\"", "\\\"")
 
 android {
@@ -30,6 +34,7 @@ android {
         vectorDrawables { useSupportLibrary = true }
         buildConfigField("String", "SUPABASE_URL", "\"${esc(supabaseUrl)}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${esc(supabaseAnonKey)}\"")
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${esc(googleWebClientId)}\"")
     }
 
     flavorDimensions += "edition"
@@ -141,6 +146,11 @@ dependencies {
     implementation("io.ktor:ktor-serialization-kotlinx-json:3.5.2")
 
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
+
+    // Official Android Credential Manager + Google ID-token sign-in.
+    implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")

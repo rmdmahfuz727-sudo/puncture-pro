@@ -49,10 +49,26 @@ begin
     raise exception 'not_authenticated' using errcode = '42501';
   end if;
   if exists (select 1 from profiles where id = v_uid) then
-    raise exception 'profile_already_exists' using errcode = '23505';
+    -- Signing in again must return the existing shop, never create a duplicate.
+    select b.* into v_biz
+      from businesses b join profiles p on p.business_id = b.id
+     where p.id = v_uid;
+    return v_biz;
   end if;
   if p_business_name is null or char_length(btrim(p_business_name)) = 0 then
     raise exception 'business_name_required' using errcode = '22023';
+  end if;
+
+  -- An invited employee must join their shop, not accidentally create another.
+  if exists (
+    select 1
+      from employee_invitations i
+      join auth.users u on lower(u.email) = lower(i.email)
+     where u.id = v_uid
+       and i.status = 'pending'
+       and i.expires_at > now()
+  ) then
+    raise exception 'invitation_pending' using errcode = '42501';
   end if;
 
   insert into businesses (name, currency, timezone, phone, address, owner_id)

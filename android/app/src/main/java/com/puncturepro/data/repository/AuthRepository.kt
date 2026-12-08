@@ -1,13 +1,16 @@
 package com.puncturepro.data.repository
 
+import android.content.Context
 import com.puncturepro.BuildConfig
 import com.puncturepro.core.Dates
+import com.puncturepro.data.auth.GoogleAuthManager
 import com.puncturepro.data.local.BusinessEntity
 import com.puncturepro.data.local.ProfileEntity
 import com.puncturepro.data.local.ProDatabase
 import com.puncturepro.data.local.Roles
-import com.puncturepro.data.remote.ProfileDto
 import com.puncturepro.data.remote.BusinessDto
+import com.puncturepro.data.remote.ProfileDto
+import com.puncturepro.data.remote.SessionData
 import com.puncturepro.data.remote.SessionStore
 import com.puncturepro.data.remote.SupabaseClient
 import com.puncturepro.data.remote.SupabaseException
@@ -27,7 +30,7 @@ import javax.inject.Singleton
 sealed interface AuthState {
     data object Loading : AuthState
     data class SignedOut(val message: String? = null, val serverConfigured: Boolean = true) : AuthState
-    data class NeedsBusiness(val email: String) : AuthState
+    data class NeedsBusiness(val email: String, val fullName: String = "") : AuthState
     data class Ready(val profile: ProfileEntity, val business: BusinessEntity) : AuthState
 }
 
@@ -37,12 +40,16 @@ class AuthRepository @Inject constructor(
     private val store: SessionStore,
     private val db: ProDatabase,
     private val json: Json,
+    private val googleAuth: GoogleAuthManager,
 ) {
     private val _state = MutableStateFlow<AuthState>(AuthState.Loading)
     val state: StateFlow<AuthState> = _state.asStateFlow()
 
-    val serverConfigured: Boolean get() = api.isConfigured
+    val serverConfigured: Boolean get() = api.isConfigured && googleAuthConfigured
     val currentUserId: String? get() = store.current()?.userId
+
+    private val googleAuthConfigured: Boolean
+        get() = com.puncturepro.BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank()
 
     suspend fun initialize() = withContext(Dispatchers.IO) {
         if (!api.isConfigured) {
@@ -51,61 +58,77 @@ class AuthRepository @Inject constructor(
         }
         val session = store.current()
         if (session == null) {
-            _state.value = AuthState.SignedOut()
+            _state.value = AuthState.SignedOut(serverConfigured = googleAuthConfigured)
             return@withContext
         }
-        // Show cached shop immediately so the counter keeps working offline.
+
+        // Cached shop keeps counters working offline; token refresh happens when possible.
         val cachedProfile = db.profileDao().get(session.userId)
         val cachedBusiness = db.businessDao().get()
-        if (cachedProfile != null && cachedBusiness != null) {
-            if (!editionAllows(cachedProfile)) {
-                signOutLocal("This app is for owners. Sign in with the shop app.")
-                return@withContext
-            }
+        val hasCachedShop = cachedProfile != null && cachedBusiness != null
+        if (hasCachedShop) {
+            if (!editionAllows(cachedProfile)) { signOutLocal("Use the owner app for owner accounts."); return@withContext }
             _state.value = AuthState.Ready(cachedProfile, cachedBusiness)
         }
-        val refreshed = runCatching { api.ensureFreshSession() }.getOrNull()
+
+        val refreshResult = runCatching { api.ensureFreshSession() }
+        val refreshed = refreshResult.getOrNull()
         if (refreshed == null) {
-            if (cachedProfile == null || cachedBusiness == null) {
-                _state.value = AuthState.SignedOut("Your session expired. Please sign in again.")
-            }
+            val sessionCleared = !api.hasSession()
+            if (hasCachedShop && !sessionCleared) return@withContext // cached shop remains available if refresh failed
+            val message = refreshResult.exceptionOrNull()?.message ?: "Your session expired. Please sign in again."
+            if (sessionCleared) runCatching { db.clearAllTables() }
+            _state.value = AuthState.SignedOut(message = message, serverConfigured = googleAuthConfigured)
             return@withContext
         }
-        val result = runCatching { loadProfileAndBusiness(refreshed.userId) }
-        result.onSuccess { pair ->
-            if (pair == null) {
-                _state.value = AuthState.NeedsBusiness(refreshed.email)
-            } else {
-                _state.value = AuthState.Ready(pair.first, pair.second)
-            }
-        }.onFailure { error ->
-            if (cachedProfile == null || cachedBusiness == null) {
-                _state.value = AuthState.SignedOut(error.message ?: "Could not load your shop.")
-            }
-        }
+        applyLoadedMembership(refreshed.userId, refreshed.email, refreshed.displayName, hasCachedShop)
     }
 
-    suspend fun signIn(email: String, password: String) = withContext(Dispatchers.IO) {
-        val session = api.signIn(email, password)
-        val pair = loadProfileAndBusiness(session.userId)
-        if (pair == null) {
-            _state.value = AuthState.NeedsBusiness(session.email)
-        } else {
-            _state.value = AuthState.Ready(pair.first, pair.second)
+    suspend fun signInWithGoogle(
+        activityContext: Context,
+        forceAccountSelection: Boolean = false,
+    ) = withContext(Dispatchers.IO) {
+        if (!api.isConfigured) throw SupabaseException("This app isn't connected yet. Please try again later.", 0)
+        if (!googleAuthConfigured) throw GoogleAuthManager.GoogleAuthException.Configuration()
+
+        if (forceAccountSelection) {
+            runCatching { api.signOut() }
+            signOutLocal()
         }
+
+        val credentials = withContext(Dispatchers.Main) { googleAuth.requestGoogleIdToken(activityContext, forceAccountSelection) }
+        val session = api.signInWithGoogleIdToken(credentials.idToken, credentials.rawNonce)
+        // Credential Manager also exposes a name hint; server profile remains authoritative.
+        val sessionWithName = session.copy(displayName = session.displayName.ifBlank { credentials.displayName.orEmpty() })
+        store.save(sessionWithName)
+        finishSession(sessionWithName)
+    }
+
+    suspend fun switchGoogleAccount(activityContext: Context) = signInWithGoogle(activityContext, forceAccountSelection = true)
+
+    suspend fun claimInvitation(invitationId: String, fullName: String) = withContext(Dispatchers.IO) {
+        val trimmedId = invitationId.trim().removePrefix("puncturepro://invite/").removePrefix("puncturepro://invitation/")
+        if (trimmedId.isBlank()) throw DomainException("Enter your invitation code.")
+        if (fullName.isBlank()) throw DomainException("Your name is required.")
+        api.rpc(
+            "claim_invitation",
+            buildJsonObject { put("p_invitation_id", trimmedId); put("p_full_name", fullName.trim()) },
+        )
+        val uid = store.current()?.userId ?: throw SupabaseException("Sign in again.", 401)
+        val pair = loadProfileAndBusiness(uid) ?: throw SupabaseException("Invitation was accepted but membership could not load. Try again.", 500)
+        _state.value = AuthState.Ready(pair.first, pair.second)
+    }
+
+    /** Legacy password login retained internally; ordinary UI uses Google. */
+    suspend fun signIn(email: String, password: String) = withContext(Dispatchers.IO) {
+        val session = api.signIn(email, password); finishSession(session)
     }
 
     suspend fun signUp(email: String, password: String): Boolean = withContext(Dispatchers.IO) {
         val outcome = api.signUp(email, password)
         if (outcome.needsEmailConfirmation) return@withContext false
         val session = outcome.session ?: return@withContext false
-        val pair = loadProfileAndBusiness(session.userId)
-        _state.value = if (pair == null) {
-            AuthState.NeedsBusiness(session.email)
-        } else {
-            AuthState.Ready(pair.first, pair.second)
-        }
-        true
+        finishSession(session); true
     }
 
     suspend fun bootstrapBusiness(
@@ -113,23 +136,27 @@ class AuthRepository @Inject constructor(
         ownerName: String,
         currency: String = "QAR",
         timezone: String = "Asia/Qatar",
+        phone: String? = null,
+        address: String? = null,
     ) = withContext(Dispatchers.IO) {
+        if (businessName.isBlank()) throw DomainException("What is your shop called?")
+        if (ownerName.isBlank()) throw DomainException("What should we call you?")
         api.rpc(
             "bootstrap_business",
             buildJsonObject {
                 put("p_business_name", businessName.trim())
                 put("p_full_name", ownerName.trim())
-                put("p_currency", currency.uppercase())
-                put("p_timezone", timezone)
+                put("p_currency", "QAR")
+                put("p_timezone", timezone.ifBlank { java.util.TimeZone.getDefault().id })
+                put("p_phone", phone?.trim()?.ifBlank { null })
+                put("p_address", address?.trim()?.ifBlank { null })
             },
         )
         val uid = store.current()?.userId ?: throw SupabaseException("Sign in again to finish setup.", 401)
-        val pair = loadProfileAndBusiness(uid)
-            ?: throw SupabaseException("Setup did not return a profile. Try again.", 500)
+        val pair = loadProfileAndBusiness(uid) ?: throw SupabaseException("Setup did not return a profile. Try again.", 500)
         _state.value = AuthState.Ready(pair.first, pair.second)
     }
 
-    /** Re-reads the signed-in profile, e.g. after the owner changes permissions. */
     suspend fun refreshProfile() = withContext(Dispatchers.IO) {
         val uid = store.current()?.userId ?: return@withContext
         val pair = runCatching { loadProfileAndBusiness(uid) }.getOrNull() ?: return@withContext
@@ -138,13 +165,29 @@ class AuthRepository @Inject constructor(
 
     suspend fun signOut() = withContext(Dispatchers.IO) {
         runCatching { api.signOut() }
+        runCatching { googleAuth.clearCredentialState() }
         signOutLocal()
     }
 
+    private suspend fun finishSession(session: SessionData) {
+        val pair = loadProfileAndBusiness(session.userId)
+        _state.value = if (pair == null) {
+            AuthState.NeedsBusiness(session.email, session.displayName)
+        } else AuthState.Ready(pair.first, pair.second)
+    }
+
+    private suspend fun applyLoadedMembership(uid: String, email: String, fullName: String, hasCachedShop: Boolean) {
+        val result = runCatching { loadProfileAndBusiness(uid) }
+        result.onSuccess { pair ->
+            _state.value = if (pair == null) AuthState.NeedsBusiness(email, fullName) else AuthState.Ready(pair.first, pair.second)
+        }.onFailure { error ->
+            if (!hasCachedShop) _state.value = AuthState.SignedOut(error.message ?: "Could not load your shop.", googleAuthConfigured)
+        }
+    }
+
     private suspend fun signOutLocal(message: String? = null) {
-        store.clear()
-        runCatching { db.clearAllTables() }
-        _state.value = AuthState.SignedOut(message, api.isConfigured)
+        store.clear(); runCatching { db.clearAllTables() }
+        _state.value = AuthState.SignedOut(message, api.isConfigured && googleAuthConfigured)
     }
 
     private suspend fun loadProfileAndBusiness(uid: String): Pair<ProfileEntity, BusinessEntity>? {
@@ -154,26 +197,18 @@ class AuthRepository @Inject constructor(
         } ?: return null
         if (!editionAllows(profileDto.toEntity())) {
             signOutLocal("This app is for owners. Sign in with the shop app.")
-            throw SupabaseException("This app is for owners. Use the Puncture Pro Shop app.", 403)
+            throw SupabaseException("This app is for owners. Use Puncture Pro Owner.", 403)
         }
         val businessJson = api.get("/rest/v1/businesses?id=eq.${profileDto.businessId}&select=*")
         val businessDto = businessJson.jsonArray.firstOrNull()?.let {
             json.decodeFromJsonElement(BusinessDto.serializer(), it.jsonObject)
         } ?: throw SupabaseException("Your shop record is missing. Contact support.", 404)
-
-        val profile = profileDto.toEntity()
-        val business = businessDto.toEntity()
-        db.profileDao().upsert(profile)
-        db.businessDao().upsert(business)
+        val profile = profileDto.toEntity(); val business = businessDto.toEntity()
+        db.profileDao().upsert(profile); db.businessDao().upsert(business)
         return profile to business
     }
 
-    private fun editionAllows(profile: ProfileEntity): Boolean {
-        if (BuildConfig.EDITION != "owner") return true
-        return profile.role == Roles.OWNER
-    }
+    private fun editionAllows(profile: ProfileEntity): Boolean = BuildConfig.EDITION != "owner" || profile.role == Roles.OWNER
 
-    suspend fun recordLastSync() {
-        db.metaDao().put(com.puncturepro.data.local.MetaEntity("last_sync", Dates.toIso(System.currentTimeMillis())))
-    }
+    suspend fun recordLastSync() { db.metaDao().put(com.puncturepro.data.local.MetaEntity("last_sync", Dates.toIso(System.currentTimeMillis()))) }
 }
