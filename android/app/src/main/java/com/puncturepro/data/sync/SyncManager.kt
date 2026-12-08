@@ -157,6 +157,26 @@ class SyncManager @Inject constructor(
         )
     }
 
+    /** Wipe the local cache and re-download everything from the cloud. */
+    suspend fun restoreFromCloud() {
+        if (!api.isConfigured || !api.hasSession()) return
+        val businessId = db.businessDao().get()?.id ?: return
+        mutex.withLock {
+            _state.value = _state.value.copy(phase = SyncPhase.Syncing, message = null)
+            try {
+                db.clearAllTables()
+                pullAll(businessId)
+                val now = System.currentTimeMillis()
+                _state.value = _state.value.copy(phase = SyncPhase.Idle, lastSyncedMs = now)
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(
+                    phase = SyncPhase.Error,
+                    message = e.message ?: "Restore failed.",
+                )
+            }
+        }
+    }
+
     // --------------------------------------------------------------- outbox
     private suspend fun pushOutbox() {
         val now = System.currentTimeMillis()
@@ -291,6 +311,10 @@ class SyncManager @Inject constructor(
                 }
                 api.patch("/rest/v1/businesses?id=eq.$id", update.toString(), prefer = "return=minimal")
             }
+            "profile_details" -> {
+                val id = api.session()?.userId ?: return
+                api.patch("/rest/v1/profiles?id=eq.$id", payload, prefer = "return=minimal")
+            }
             "profile_prefs" -> {
                 val id = body["id"]?.jsonPrimitive?.contentOrNull
                     ?: api.session()?.userId ?: return
@@ -311,6 +335,10 @@ class SyncManager @Inject constructor(
     // ----------------------------------------------------------------- pull
     private suspend fun pullAll() {
         val businessId = db.businessDao().get()?.id ?: return
+        pullAll(businessId)
+    }
+
+    private suspend fun pullAll(businessId: String) {
         pullBusiness(businessId)
         pullProfiles()
         pullServices()

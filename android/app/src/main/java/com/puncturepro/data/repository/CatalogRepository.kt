@@ -154,6 +154,31 @@ class CatalogRepository @Inject constructor(
         sync.requestImmediate()
     }
 
+    suspend fun updateProfileSelf(profile: ProfileEntity) {
+        val current = db.profileDao().get(profile.id) ?: throw DomainException("Profile not found.")
+        val iso = Dates.toIso(System.currentTimeMillis())
+        val updated = current.copy(
+            fullName = profile.fullName.trim().ifBlank { current.fullName },
+            phone = profile.phone?.trim()?.ifBlank { null },
+            jobTitle = profile.jobTitle?.trim()?.ifBlank { null },
+            updatedAt = iso,
+        )
+        db.profileDao().upsert(updated)
+        db.outboxDao().insert(
+            OutboxEntity(
+                entityType = "profile_details",
+                entityId = updated.id,
+                operation = "update",
+                payload = buildJsonObject {
+                    put("full_name", updated.fullName)
+                    put("phone", updated.phone)
+                    put("job_title", updated.jobTitle)
+                }.toString(),
+            ),
+        )
+        sync.requestImmediate()
+    }
+
     suspend fun updateNotificationPrefs(profile: ProfileEntity) {
         val iso = Dates.toIso(System.currentTimeMillis())
         db.profileDao().upsert(profile.copy(updatedAt = iso))

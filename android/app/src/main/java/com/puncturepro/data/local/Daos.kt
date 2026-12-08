@@ -298,6 +298,9 @@ interface SalesDao {
     @Query("select * from payments where saleId = :saleId order by createdAtMs desc")
     fun observePayments(saleId: String): Flow<List<PaymentEntity>>
 
+    @Query("select * from payments where customerId = :customerId order by createdAtMs desc")
+    fun observePaymentsForCustomer(customerId: String): Flow<List<PaymentEntity>>
+
     @Query("select * from payments where saleId = :saleId order by createdAtMs desc")
     suspend fun payments(saleId: String): List<PaymentEntity>
 
