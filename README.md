@@ -110,10 +110,18 @@ an APK — only the anon key is embedded.
 
 ## Status
 
-- [x] Database schema, RLS, RPCs, triggers
-- [x] Backend accounting/RLS test suite (real SQL engine)
-- [ ] Android data layer, sync and UI
-- [ ] Web owner dashboard
+- [x] Database schema, RLS, RPCs, triggers (migrations 0001–0004)
+- [x] Backend accounting/RLS test suite (66 checks on a real PostgreSQL engine)
+- [x] Android offline-first data layer + outbox sync + reliable retry + realtime
+- [x] Android shop + owner apps: dashboard, sales, customers, inventory, services,
+      expenses, reports, employees, notifications, settings, sync, backup, audit
+- [x] Liquid-glass design, spring motion, haptics
+- [x] PDF / CSV / Excel exports
+- [x] Responsive web owner dashboard (+ realtime)
+- [x] `admin-create-employee` secure edge function
+- [x] GitHub Actions: APK + AAB (both flavors, debug + release), backend tests, web build
+- [x] Setup / architecture / accounting / permissions / releasing docs
+- [ ] Supabase live-project verification (no cloud credentials in this environment)
 - [ ] Release signing + store assets
 
 ## License
