@@ -74,19 +74,30 @@ class SaleRepository @Inject constructor(
             }
             costTotal = prepared.sumOf { it.unitCost * it.qty }
 
+            // Re-derive totals from catalog-verified prices inside the transaction.
+            val actualSubtotal = prepared.sumOf { it.unitPrice * it.qty }
+            if (actualSubtotal <= 0) throw DomainException("The sale total must be greater than zero.")
+            if (input.discount > actualSubtotal) throw DomainException("Discount is larger than the subtotal.")
+            val actualTotal = actualSubtotal - input.discount
+            if (input.amountPaid > actualTotal) throw DomainException("Amount paid is more than the total.")
+            if (input.discount > 0 && profile.role != Roles.OWNER) {
+                val pct = (input.discount * 100.0 / actualSubtotal).toInt()
+                if (pct > profile.maxDiscountPercent) throw DomainException("Discount not permitted.")
+            }
+
             val sale = SaleEntity(
                 id = saleId,
                 businessId = profile.businessId,
                 customerId = input.customerId,
                 customerName = input.customerName?.trim()?.ifBlank { null },
                 vehicleType = input.vehicleType?.trim()?.ifBlank { null },
-                subtotal = subtotal,
+                subtotal = actualSubtotal,
                 discount = input.discount,
-                total = total,
+                total = actualTotal,
                 costTotal = costTotal,
                 amountPaid = input.amountPaid,
-                balance = total - input.amountPaid,
-                status = statusFor(total, input.amountPaid),
+                balance = actualTotal - input.amountPaid,
+                status = statusFor(actualTotal, input.amountPaid),
                 paymentMethod = input.paymentMethod,
                 employeeId = uid,
                 note = input.note?.trim()?.ifBlank { null },
