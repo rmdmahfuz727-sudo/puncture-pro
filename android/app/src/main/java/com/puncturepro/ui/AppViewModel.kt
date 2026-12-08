@@ -58,6 +58,7 @@ class AppViewModel @Inject constructor(
     private val inventory: InventoryRepository,
     private val catalog: CatalogRepository,
     val sync: SyncManager,
+    private val realtime: com.puncturepro.data.sync.RealtimeService,
     private val db: ProDatabase,
     val json: Json,
 ) : ViewModel() {
@@ -83,7 +84,7 @@ class AppViewModel @Inject constructor(
         sync.schedulePeriodic()
         viewModelScope.launch {
             auth.state.collect { state ->
-                if (state is AuthState.Ready) sync.requestImmediate()
+                if (state is AuthState.Ready) { sync.requestImmediate(); realtime.start() } else realtime.stop()
             }
         }
     }
