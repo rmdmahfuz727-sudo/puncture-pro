@@ -46,9 +46,6 @@ interface ProfileDao {
     @Upsert
     suspend fun upsertAll(entities: List<ProfileEntity>)
 
-    @Query("update profiles set readNotification = readNotification where id = :id")
-    suspend fun touch(id: String)
-
     @Query("select * from profiles where businessId = :businessId and role = 'owner' limit 1")
     suspend fun owner(businessId: String): ProfileEntity?
 }
@@ -99,6 +96,9 @@ interface ProductDao {
 
     @Query("update products set stockQty = :stock where id = :id")
     suspend fun setStock(id: String, stock: Int)
+
+    @Query("update products set stockQty = stockQty + :delta where id = :id")
+    suspend fun addStock(id: String, delta: Int)
 }
 
 // ---------------------------------------------------------------------------
@@ -289,17 +289,32 @@ interface SalesDao {
     @Upsert
     suspend fun upsertItems(items: List<SaleItemEntity>)
 
+    @Query("delete from sale_items where saleId = :saleId")
+    suspend fun deleteItems(saleId: String)
+
+    @Query("select * from sale_items where businessId = :businessId")
+    suspend fun allItems(businessId: String): List<SaleItemEntity>
+
     @Query("select * from payments where saleId = :saleId order by createdAtMs desc")
     fun observePayments(saleId: String): Flow<List<PaymentEntity>>
 
     @Query("select * from payments where saleId = :saleId order by createdAtMs desc")
     suspend fun payments(saleId: String): List<PaymentEntity>
 
+    @Query("select * from payments where id = :id")
+    suspend fun getPayment(id: String): PaymentEntity?
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertPayment(payment: PaymentEntity): Long
 
     @Query("update payments set voided = 1, voidedAt = :at, voidedBy = :by, voidReason = :reason where id = :id")
     suspend fun markPaymentVoided(id: String, at: String, by: String?, reason: String?)
+
+    @Query("update payments set syncState = 'synced', syncError = null where id = :id")
+    suspend fun markPaymentSynced(id: String)
+
+    @Query("update payments set syncState = :state, syncError = :error where id = :id")
+    suspend fun setPaymentSync(id: String, state: String, error: String?)
 
     @Query("select * from payments where businessId = :businessId and createdAtMs >= :fromMs and createdAtMs < :toMs order by createdAtMs desc")
     suspend fun paymentsInRange(businessId: String, fromMs: Long, toMs: Long): List<PaymentEntity>
@@ -330,6 +345,9 @@ interface SalesDao {
 
     @Upsert
     suspend fun upsertPayments(payments: List<PaymentEntity>)
+
+    @Query("select * from payments where voided = 0 and saleId = :saleId")
+    suspend fun livePayments(saleId: String): List<PaymentEntity>
 
     // Dashboard aggregates -----------------------------------------------------
     @Query(
@@ -485,6 +503,15 @@ interface NotificationDao {
 
     @Query("update notifications set readAtMs = :readAt where readAtMs is null")
     suspend fun markAllRead(readAt: Long)
+
+    @Query("select id from notifications where readAtMs is not null")
+    suspend fun readIds(): List<String>
+
+    @Query("select id from notifications where readAtMs is null")
+    suspend fun unreadIds(): List<String>
+
+    @Query("select * from notifications where id = :id")
+    suspend fun get(id: String): NotificationEntity?
 }
 
 @Dao
@@ -524,6 +551,12 @@ interface OutboxDao {
 
     @Query("select count(*) from outbox where entityType = :type and status != 'done'")
     suspend fun pendingCount(type: String): Int
+
+    @Query("select count(*) from outbox where status != 'done'")
+    suspend fun totalPending(): Int
+
+    @Query("select count(*) from outbox where status = 'failed'")
+    suspend fun failedCount(): Int
 }
 
 @Dao

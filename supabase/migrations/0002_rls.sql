@@ -169,12 +169,12 @@ create policy products_select on products for select to authenticated
 
 drop policy if exists products_insert on products;
 create policy products_insert on products for insert to authenticated
-  with check (business_id = auth_business_id() and is_owner());
+  with check (business_id = auth_business_id() and (is_owner() or has_perm('manage_inventory')));
 
 drop policy if exists products_update on products;
 create policy products_update on products for update to authenticated
-  using (business_id = auth_business_id() and is_owner())
-  with check (business_id = auth_business_id() and is_owner());
+  using (business_id = auth_business_id() and (is_owner() or has_perm('manage_inventory')))
+  with check (business_id = auth_business_id() and (is_owner() or has_perm('manage_inventory')));
 
 -- customers ----------------------------------------------------------------
 drop policy if exists customers_select on customers;

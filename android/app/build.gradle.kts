@@ -120,10 +120,13 @@ dependencies {
     implementation("io.github.kyant0:shapes:1.2.1")
 
     implementation("androidx.room:room-runtime:2.8.4")
+    implementation("androidx.room:room-ktx:2.8.4")
     implementation("androidx.room:room-paging:2.8.4")
     ksp("androidx.room:room-compiler:2.8.4")
 
     implementation("androidx.work:work-runtime-ktx:2.10.1")
+    implementation("androidx.hilt:hilt-work:1.3.0")
+    ksp("androidx.hilt:hilt-compiler:1.3.0")
     implementation("com.google.dagger:hilt-android:2.59.2")
     ksp("com.google.dagger:hilt-compiler:2.59.2")
     // Hilt 2.59.2 ships kotlin-metadata-jvm 2.3.x; the Kotlin 2.4 toolchain emits metadata 2.4.
