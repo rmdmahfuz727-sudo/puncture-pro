@@ -15,7 +15,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.math.roundToLong
 
 @Singleton
 class InventoryRepository @Inject constructor(
@@ -81,8 +80,10 @@ class InventoryRepository @Inject constructor(
         db.withTransaction {
             val product = db.productDao().get(productId) ?: throw DomainException("Product not found.")
             val newStock = product.stockQty + qty
-            val newCost = ((product.stockQty.toDouble() * product.costPrice + qty.toDouble() * unitCost) / newStock)
-                .roundToLong()
+            // Integer weighted-average with half-up rounding — no floating-point money.
+            val numerator = product.stockQty.toLong() * product.costPrice + qty.toLong() * unitCost
+            val denominator = newStock.toLong()
+            val newCost = (numerator * 2 + denominator) / (denominator * 2)
             db.productDao().upsert(
                 product.copy(
                     stockQty = newStock,
